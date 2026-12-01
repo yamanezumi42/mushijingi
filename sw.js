@@ -20,6 +20,13 @@ self.addEventListener('fetch', e => {
     .catch(() => caches.match(url, {ignoreSearch:true}).then(r => r || caches.match(e.request, {ignoreSearch:true}))));
 });
 const base0 = () => new URL('./', self.registration.scope).pathname;
+// 2026-12-01 絵には「10分は同じ物を使ってよい」（Cache-Control）を付けて返す。保存した物には Content-Type と Content-Length しか無いので、
+//   iPhone の Safari（WebKit）は画面を描き直すたびに同じ絵をここへ取りに来て広げ直し、その分の記憶が戦闘ごとに積み重なっていた
+//   （迷宮の測り tools/light_fx/leak_img.py --realsw・PC の WebKit：32戦で 1089MB → 489MB・絵を取りに来た回数 1906 → 180）。
+//   JS・CSS・HTML・音には付けない（取り込み直した後に古い物を使わないように）。絵は、取り込み直した直後の10分だけ、同じ名前で中身の変わった絵が
+//   前の物のまま出ることがある（PC の WebKit では location.reload でも取り直さなかった）。webp は取り込みの種類が octet-stream なので名前の拡張子で見る
+const IMG_EXT = /\.(webp|png|jpe?g|gif|svg)$/i;
+function keepImg(hit){ const h = new Headers(hit.headers); h.set('Cache-Control', 'max-age=600'); return new Response(hit.body, {status:hit.status, statusText:hit.statusText, headers:h}) }
 async function fromPack(req, u, appBase){
   let path = decodeURIComponent(u.pathname.slice(appBase.length)); if (!path) path = 'index.html';
   const c = await caches.open(PACK), hit = await c.match(new Request(appBase + encodeURI(path)), {ignoreSearch:true});
@@ -27,7 +34,7 @@ async function fromPack(req, u, appBase){
   if (!hit && /^icon-\d+\.png$/.test(path)) return (await caches.match(base0() + 'icon-512.png')) || fetch(base0() + 'icon-512.png');
   if (!hit) return new Response('データがありません：' + path, {status:404, headers:{'Content-Type':'text/plain; charset=utf-8'}});
   const range = req.headers.get('range');
-  if (!range) return hit;
+  if (!range) return IMG_EXT.test(path) ? keepImg(hit) : hit;
   // 2026-11-26 Range のたびにファイル全部を blob() で読んでいた（iPhone のメモリ切れの一因）→ 大きさは保存時の Content-Length から取り、
   //   中身は流れ（stream）のまま要る所だけ切り出して返す。大きさが分からない時・流れが使えない時だけ前のやり方
   const m = /bytes=(\d*)-(\d*)/.exec(range), type = hit.headers.get('Content-Type') || 'application/octet-stream';
